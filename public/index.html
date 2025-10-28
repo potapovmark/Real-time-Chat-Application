@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Chat Test</title>
+    <script src="http://localhost:3000/socket.io/socket.io.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; }
+        #messages { border: 1px solid #ccc; padding: 10px; min-height: 300px; max-height: 500px; overflow-y: auto; margin-bottom: 10px; background: #f9f9f9; }
+        .own-message { background: #dcf8c6; padding: 8px; margin: 5px 0; border-radius: 5px; text-align: right; }
+        .other-message { background: #fff; padding: 8px; margin: 5px 0; border-radius: 5px; }
+        #messageInput { width: 70%; padding: 8px; }
+        button { width: 25%; padding: 8px; background: #007bff; color: white; border: none; border-radius: 3px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        #typing { color: #666; font-style: italic; padding: 5px; }
+    </style>
+</head>
+<body>
+    <div id="messages"></div>
+    <input type="text" id="messageInput" placeholder="Type a message...">
+    <button onclick="sendMessage()">Send</button>
+    <div id="typing"></div>
+
+    <script>
+        const token = prompt('Enter your JWT token:');
+        let currentUsername = '';
+        const sentMessages = new Set();
+
+        const socket = io('http://localhost:3000', {
+            auth: { token }
+        });
+
+        socket.on('connect', () => {
+            document.body.style.backgroundColor = 'lightgreen';
+
+            try {
+                const payload = JSON.parse(atob(token.split('.')[1]));
+                currentUsername = payload.username;
+            } catch (e) {
+                console.error('Error parsing token:', e);
+            }
+        });
+
+        socket.on('disconnect', () => {
+            document.body.style.backgroundColor = 'white';
+        });
+
+        socket.on('connect_error', (error) => {
+            console.error('Connection error:', error);
+            alert('Ошибка подключения: ' + error.message);
+        });
+
+        socket.on('user-typing', ({ username, isTyping }) => {
+            const typing = document.getElementById('typing');
+            if (isTyping) {
+                typing.innerHTML = `${username} is typing...`;
+            } else {
+                typing.innerHTML = '';
+            }
+        });
+
+        socket.on('error', (error) => {
+            console.error('Socket error:', error);
+            alert('Ошибка: ' + error.message);
+        });
+
+        socket.on('message-sent', (data) => {
+            if (data.messageId) {
+                sentMessages.add(data.messageId);
+            }
+        });
+
+        socket.on('new-message', (message) => {
+            const messageKey = message.content + '_' + message.sender.username;
+
+            if (sentMessages.has(messageKey)) {
+                sentMessages.delete(messageKey);
+                return;
+            }
+
+            if (message.sender.username === currentUsername) {
+                sentMessages.add(messageKey);
+            }
+
+            addMessage(message, message.sender.username === currentUsername);
+        });
+
+        function addMessage(message, isOwn = false) {
+            const messages = document.getElementById('messages');
+            if (!messages) return;
+
+            const messageClass = isOwn ? 'own-message' : 'other-message';
+            messages.innerHTML += `<p class="${messageClass}"><b>${message.sender.username}:</b> ${message.content}</p>`;
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const content = input.value.trim();
+
+            if (!content) return;
+
+            const roomId = prompt('Enter room ID:');
+            if (!roomId) return;
+
+            const messageKey = content + '_' + (currentUsername || 'You');
+            const tempMessage = {
+                id: null,
+                sender: { username: currentUsername || 'You' },
+                content: content
+            };
+
+            sentMessages.add(messageKey);
+            addMessage(tempMessage, true);
+
+            socket.emit('send-message', {
+                content: content,
+                roomId: roomId
+            });
+
+            input.value = '';
+        }
+
+        document.getElementById('messageInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+    </script>
+</body>
+</html>
